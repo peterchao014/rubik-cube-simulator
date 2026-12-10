@@ -232,6 +232,7 @@
   var anims = [];
   var history = [];
   var busy = false;
+  var steps = 0;          // 只统计手动转动步数
   var order = 3;        // 阶数
   var halfMax = 1;      // 最外层坐标
   var gen = 0;          // 重建代数，用于中断旧动画流程
@@ -285,6 +286,7 @@
     anims.length = 0;
     history = [];
     busy = false;
+    steps = 0;
 
     order = n;
     halfMax = (n - 1) / 2;
@@ -387,7 +389,7 @@
     mainBtn.classList.toggle('solve', !solved);
     mainBtn.disabled = busy;
     undoBtn.disabled = busy || history.length === 0;
-    statusEl.textContent = solved ? '已还原' : '已转动 ' + history.length + ' 步';
+    statusEl.textContent = solved ? '已还原' : (steps > 0 ? '已转动 ' + steps + ' 步' : '已打乱');
     statusEl.style.color = solved ? '#8ff0cf' : '#eef2fb';
 
     var segs = sizeBox.querySelectorAll('button');
@@ -428,6 +430,7 @@
       if (g !== gen) return;
     }
     history = moves.slice();
+    steps = 0;
     busy = false; syncUI();
   }
 
@@ -441,6 +444,7 @@
       if (g !== gen) return;
     }
     history = [];
+    steps = 0;
     busy = false; syncUI();
   }
 
@@ -451,6 +455,7 @@
     var m = history.pop();
     await rotate(m.axis, m.layer, -m.dir, 132);
     if (g !== gen) return;
+    steps = Math.max(0, steps - 1);
     busy = false; syncUI();
   }
 
@@ -461,6 +466,7 @@
     await rotate(axis, layer, dir, 118);
     if (g !== gen) return;
     history.push({ axis: axis, layer: layer, dir: dir });
+    steps++;
     busy = false; syncUI();
   }
 
@@ -502,13 +508,25 @@
     camera.updateMatrixWorld(true);
   }
 
-  // 横向绕世界竖轴转，纵向绕屏幕水平轴翻 —— 这样任何时候都横平竖直，不会歪
+  // 横滑 = 绕竖直轴水平旋转，纵滑 = 绕屏幕水平轴上下翻转
+  // 两个角度分开累计再合成，竖边永远是竖的，转多久都不会歪
+  var yaw = 0, pitch = 0;
+  var _qy = new THREE.Quaternion();
+  var _qp = new THREE.Quaternion();
+  var WORLD_UP = new THREE.Vector3(0, 1, 0);
+
   function orbit(dx, dy) {
+    yaw += dx * 0.0085;
+    pitch += dy * 0.0085;
+    if (yaw > Math.PI) yaw -= Math.PI * 2;
+    if (yaw < -Math.PI) yaw += Math.PI * 2;
+    if (pitch > Math.PI) pitch -= Math.PI * 2;
+    if (pitch < -Math.PI) pitch += Math.PI * 2;
+
     var right = _v1.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    var up = _v2.set(0, 1, 0);
-    tumble.premultiply(_q.setFromAxisAngle(up, dx * 0.0085));
-    tumble.premultiply(_q.setFromAxisAngle(right, dy * 0.0085));
-    tumble.normalize();
+    _qy.setFromAxisAngle(WORLD_UP, yaw);
+    _qp.setFromAxisAngle(right, pitch);
+    tumble.copy(_qp).multiply(_qy);
   }
 
   function resize() {
