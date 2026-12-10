@@ -508,25 +508,18 @@
     camera.updateMatrixWorld(true);
   }
 
-  // 横滑 = 绕竖直轴水平旋转，纵滑 = 绕屏幕水平轴上下翻转
-  // 两个角度分开累计再合成，竖边永远是竖的，转多久都不会歪
-  var yaw = 0, pitch = 0;
-  var _qy = new THREE.Quaternion();
-  var _qp = new THREE.Quaternion();
-  var WORLD_UP = new THREE.Vector3(0, 1, 0);
+  // 左右滑动 = 绕“当前屏幕的竖直方向”转，上下滑动 = 绕“当前屏幕的水平方向”转
+  // 转到哪一面就以哪一面为基准，方向不会固定在初始姿态
+  var _v1 = new THREE.Vector3();
+  var _v2 = new THREE.Vector3();
+  var _q = new THREE.Quaternion();
 
   function orbit(dx, dy) {
-    yaw += dx * 0.0085;
-    pitch += dy * 0.0085;
-    if (yaw > Math.PI) yaw -= Math.PI * 2;
-    if (yaw < -Math.PI) yaw += Math.PI * 2;
-    if (pitch > Math.PI) pitch -= Math.PI * 2;
-    if (pitch < -Math.PI) pitch += Math.PI * 2;
-
     var right = _v1.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    _qy.setFromAxisAngle(WORLD_UP, yaw);
-    _qp.setFromAxisAngle(right, pitch);
-    tumble.copy(_qp).multiply(_qy);
+    var up = _v2.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    tumble.premultiply(_q.setFromAxisAngle(up, dx * 0.0085));
+    tumble.premultiply(_q.setFromAxisAngle(right, dy * 0.0085));
+    tumble.normalize();
   }
 
   function resize() {
