@@ -482,7 +482,7 @@
   var tumble = new THREE.Quaternion();
   var tumbleSmooth = new THREE.Quaternion();
   var camDist = 9;
-  var camTheta = 0, camPhi = 1.20;   // 正面正对屏幕，横平竖直
+  var camTheta = 0.66, camPhi = 1.02;
   var _q = new THREE.Quaternion();
   var _v1 = new THREE.Vector3();
   var _v2 = new THREE.Vector3();
@@ -500,41 +500,6 @@
     camera.up.set(0, 1, 0);
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld(true);
-  }
-
-  // 24 个“方正”朝向，松手时若已经很接近就吸附过去，保证停下来一定横平竖直
-  var GRID_QUATS = (function () {
-    var axes = [
-      new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0),
-      new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, -1, 0),
-      new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)
-    ];
-    var list = [];
-    for (var i = 0; i < 6; i++) {
-      for (var j = 0; j < 6; j++) {
-        var X = axes[i], Y = axes[j];
-        if (Math.abs(X.dot(Y)) > 0.5) continue;
-        var Z = new THREE.Vector3().crossVectors(X, Y);
-        var q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, Z));
-        var dup = false;
-        for (var k = 0; k < list.length; k++) {
-          if (Math.abs(list[k].dot(q)) > 0.9999) { dup = true; break; }
-        }
-        if (!dup) list.push(q);
-      }
-    }
-    return list;
-  })();
-
-  function snapTumble() {
-    var best = null, bestDot = -1;
-    for (var i = 0; i < GRID_QUATS.length; i++) {
-      var d = Math.abs(GRID_QUATS[i].dot(tumble));
-      if (d > bestDot) { bestDot = d; best = GRID_QUATS[i]; }
-    }
-    if (!best || bestDot < 0.9763) return;      // 25° 以内吸附到方正朝向
-    if (best.dot(tumble) < 0) tumble.set(-best.x, -best.y, -best.z, -best.w);
-    else tumble.copy(best);
   }
 
   // 横向绕世界竖轴转，纵向绕屏幕水平轴翻 —— 这样任何时候都横平竖直，不会歪
@@ -653,7 +618,6 @@
   function onUp(e) {
     if (!pointer || e.pointerId !== pointer.id) return;
     clearTimeout(pointer.timer);
-    if (pointer.mode === 'orbit') snapTumble();
     pointer = null;
   }
 
