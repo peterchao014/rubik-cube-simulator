@@ -472,7 +472,10 @@
   /* ---------- UI 同步 ---------- */
   function syncUI() {
     var solved = isSolved();
-    if (solved) steps = 0;        // 一旦回到还原态，步数全部清零
+    if (solved) {                 // 一旦回到还原态：步数清零、历史清空
+      steps = 0;
+      history = [];
+    }
     mainBtn.textContent = solved ? '打乱' : '还原';
     mainBtn.classList.toggle('solve', !solved);
     mainBtn.disabled = busy;
