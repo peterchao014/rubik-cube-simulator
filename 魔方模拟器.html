@@ -146,6 +146,7 @@
 
   <div class="dock">
     <div class="sizes" id="sizes">
+      <button class="seg" data-n="1">一阶</button>
       <button class="seg" data-n="2">二阶</button>
       <button class="seg active" data-n="3">三阶</button>
       <button class="seg" data-n="4">四阶</button>
@@ -299,7 +300,7 @@
       for (var b = 0; b < n; b++) {
         for (var c = 0; c < n; c++) {
           var x = coords[a], y = coords[b], z = coords[c];
-          if (x === 0 && y === 0 && z === 0) continue;       // 正中不可见的芯块
+          if (n > 1 && x === 0 && y === 0 && z === 0) continue;   // 正中不可见的芯块（一阶只有一块）
           makeCubie(x, y, z);
         }
       }
