@@ -296,6 +296,7 @@
     var coords = [];
     for (var k = 0; k < n; k++) coords.push(k - halfMax);
 
+    DOTS = [];
     for (var a = 0; a < n; a++) {
       for (var b = 0; b < n; b++) {
         for (var c = 0; c < n; c++) {
@@ -306,11 +307,95 @@
       }
     }
 
+    if (n === 1) buildDots();
+
     syncUI();
+  }
+
+  /* ---------- 一阶：六个中心圆点 ---------- */
+  var DOTS = [];
+  var dotGeo = new THREE.CircleGeometry(0.112, 40);
+  var ringGeo = new THREE.CircleGeometry(0.15, 40);
+  var ringMat = new THREE.MeshBasicMaterial({ color: 0x0a0c11 });
+  var DOT_OFF = SIZE / 2 + 0.014;
+
+  function buildDots() {
+    var zAxis = new THREE.Vector3(0, 0, 1);
+    for (var i = 0; i < FACES.length; i++) {
+      var f = FACES[i];
+      var m = new THREE.MeshStandardMaterial({ color: f.color, roughness: 0.42, metalness: 0.02, side: THREE.DoubleSide });
+      m.color.convertSRGBToLinear();
+      var dot = new THREE.Group();
+      var ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.z = -0.002;
+      dot.add(ring);
+      var face = new THREE.Mesh(dotGeo, m);
+      dot.add(face);
+      dot.userData.dir = f.n.clone();
+      dot.userData.color = f.color;
+      dot.position.copy(f.n).multiplyScalar(DOT_OFF);
+      dot.quaternion.setFromUnitVectors(zAxis, f.n);
+      cubeGroup.add(dot);
+      DOTS.push(dot);
+    }
+  }
+
+  function dotFaceOf(d) {
+    var fi = 0, bd = -2;
+    for (var k = 0; k < FACES.length; k++) {
+      var v = d.userData.dir.dot(FACES[k].n);
+      if (v > bd) { bd = v; fi = k; }
+    }
+    return fi;
+  }
+
+  function isDotsSolved() {
+    for (var i = 0; i < DOTS.length; i++) {
+      if (DOTS[i].userData.color !== FACES[dotFaceOf(DOTS[i])].color) return false;
+    }
+    return true;
+  }
+
+  // 一阶：转一条轴，只带动不在该轴上的 4 个圆点，六块大色面作为参照不动
+  function dotsTurn(axisName, dir, duration) {
+    return new Promise(function (resolve) {
+      var A = AXIS[axisName];
+      var zAxis = new THREE.Vector3(0, 0, 1);
+      var moving = DOTS.filter(function (d) { return Math.abs(d.userData.dir.dot(A)) < 0.5; });
+      var pivot = new THREE.Object3D();
+      cubeGroup.add(pivot);
+      moving.forEach(function (d) { pivot.attach(d); });
+
+      var t0 = performance.now();
+      var dur = Math.max(duration, 16);
+      var target = dir * Math.PI / 2;
+
+      anims.push({
+        step: function (now) {
+          var p = Math.min(1, (now - t0) / dur);
+          pivot.quaternion.setFromAxisAngle(A, target * easeInOut(p));
+          if (p < 1) return false;
+
+          cubeGroup.updateMatrixWorld(true);
+          moving.forEach(function (d) {
+            cubeGroup.attach(d);
+            var n = d.userData.dir.clone().applyAxisAngle(A, target);
+            n.set(Math.round(n.x), Math.round(n.y), Math.round(n.z));
+            d.userData.dir.copy(n);
+            d.position.copy(n).multiplyScalar(DOT_OFF);
+            d.quaternion.setFromUnitVectors(zAxis, n);
+          });
+          cubeGroup.remove(pivot);
+          resolve();
+          return true;
+        }
+      });
+    });
   }
 
   /* ---------- 还原判定：六面颜色各自对齐 ---------- */
   function isSolved() {
+    if (order === 1) return isDotsSolved();
     var seen = {};
     var faces = 0;
     for (var i = 0; i < cubies.length; i++) {
@@ -340,6 +425,7 @@
   }
 
   function rotate(axis, layer, dir, duration) {
+    if (order === 1) return dotsTurn(axis, dir, duration);
     return new Promise(function (resolve) {
       var pivot = new THREE.Object3D();
       cubeGroup.add(pivot);
@@ -429,6 +515,15 @@
     for (var i = 0; i < moves.length; i++) {
       await rotate(moves[i].axis, moves[i].layer, moves[i].dir, 92);
       if (g !== gen) return;
+    }
+    // 极小概率转完又刚好回到还原态，补几步确保一定是打乱状态
+    var guard = 0;
+    while (isSolved() && guard < 30) {
+      var extra = randomScramble(1)[0];
+      await rotate(extra.axis, extra.layer, extra.dir, 92);
+      if (g !== gen) return;
+      moves.push(extra);
+      guard++;
     }
     history = moves.slice();
     steps = 0;
