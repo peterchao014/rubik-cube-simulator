@@ -134,6 +134,21 @@
     background: linear-gradient(135deg, #16b98f 0%, #1f9bd8 100%);
     box-shadow: 0 10px 26px -6px rgba(24, 176, 158, .55), inset 0 1px 0 rgba(255,255,255,.28);
   }
+  .dirbtn {
+    position: absolute;
+    top: 14px; right: 14px;
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 0;
+    font: inherit;
+    font-size: 13px;
+    color: rgba(255,255,255,.86);
+    background: rgba(255,255,255,.075);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.14);
+    cursor: pointer;
+    z-index: 5;
+  }
+  .dirbtn:active { background: rgba(255,255,255,.16); }
 </style>
 </head>
 <body>
@@ -143,6 +158,8 @@
     <div class="status" id="status">已还原</div>
     <div class="hint">滑动魔方转动 · 长按拖动屏幕转视角</div>
   </div>
+
+  <button class="dirbtn" id="dirBtn">转向：跟手</button>
 
   <div class="dock">
     <div class="sizes" id="sizes">
@@ -475,6 +492,17 @@
   });
   undoBtn.addEventListener('click', doUndo);
 
+  var dirBtn = document.getElementById('dirBtn');
+  var flipDir = false;
+  try { flipDir = localStorage.getItem('rubikFlip') === '1'; } catch (err) {}
+  function syncDirBtn() { dirBtn.textContent = flipDir ? '转向：反向' : '转向：跟手'; }
+  dirBtn.addEventListener('click', function () {
+    flipDir = !flipDir;
+    try { localStorage.setItem('rubikFlip', flipDir ? '1' : '0'); } catch (err) {}
+    syncDirBtn();
+  });
+  syncDirBtn();
+
   sizeBox.addEventListener('click', function (e) {
     var btn = e.target.closest ? e.target.closest('button') : null;
     if (!btn) return;
@@ -517,6 +545,7 @@
   var WORLD_UP = new THREE.Vector3(0, 1, 0);
 
   function orbit(dx, dy) {
+    if (flipDir) { dx = -dx; dy = -dy; }
     yaw += dx * 0.0085;
     pitch += dy * 0.0085;
     if (yaw > Math.PI) yaw -= Math.PI * 2;
@@ -586,7 +615,7 @@
     else { axis = 'z'; comp = axisVec.z; }
     if (Math.abs(comp) < 0.2) return;
 
-    var dir = comp > 0 ? 1 : -1;
+    var dir = (comp > 0 ? 1 : -1) * (flipDir ? -1 : 1);
     var layer = snapVal(p.hit.cubie.userData.pos[axis]);
     userTurn(axis, layer, dir);
   }
