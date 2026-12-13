@@ -599,7 +599,7 @@
      转一层只需重画该层经过的 4 条色带（最多 4n 格），
      渲染始终只有 6 个面（12 个三角形），比几百万个贴纸实例轻得多。 */
   var HUGE = null;
-  var HUGE_CS = 4;                       // 每个色块在贴图里的像素边长
+  var HUGE_CS = 2;                       // 每个色块在贴图里的像素边长
   var HEXC = {};
 
   var HUGE_DEF = [
@@ -926,13 +926,13 @@
     if (busy) return;
     var g = gen;
     busy = true; syncUI();
-    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 200 ? 200 : (order === 20 ? 100 : 20))));
+    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 200 ? 1000 : (order === 20 ? 100 : 20))));
     var moves = randomScramble(count);
     if (HUGE) HUGE.batch = true;
     for (var i = 0; i < moves.length; i++) {
       await rotate(moves[i].axis, moves[i].layer, moves[i].dir, 92);
       if (g !== gen) return;
-      if (HUGE && (i & 7) === 7) {
+      if (HUGE && (i & 31) === 31) {
         hugeFlush();
         await new Promise(function (r) { requestAnimationFrame(r); });
         if (g !== gen) return;
@@ -962,7 +962,7 @@
     for (var i = 0; i < rev.length; i++) {
       await rotate(rev[i].axis, rev[i].layer, -rev[i].dir, 62);
       if (g !== gen) return;
-      if (HUGE && (i & 7) === 7) {
+      if (HUGE && (i & 31) === 31) {
         hugeFlush();
         await new Promise(function (r) { requestAnimationFrame(r); });
         if (g !== gen) return;
