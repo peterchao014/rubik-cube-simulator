@@ -713,7 +713,7 @@
     if (busy) return;
     var g = gen;
     busy = true; syncUI();
-    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 20 ? 50 : 20)));
+    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 20 ? 100 : 20)));
     var moves = randomScramble(count);
     for (var i = 0; i < moves.length; i++) {
       await rotate(moves[i].axis, moves[i].layer, moves[i].dir, 92);
