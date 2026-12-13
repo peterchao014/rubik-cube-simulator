@@ -156,7 +156,7 @@
   <div class="hud">
     <div class="status" id="status">已还原</div>
     <div class="hint">滑动魔方转动 · 长按拖动屏幕转视角</div>
-    <div class="ver" id="ver">v1.8 · 最高 20 阶</div>
+    <div class="ver" id="ver">v1.9 · 最高 200 阶</div>
   </div>
 
   <div class="dock">
@@ -167,6 +167,7 @@
       <button class="seg" data-n="4">四阶</button>
       <button class="seg" data-n="5">五阶</button>
       <button class="seg" data-n="20">20阶</button>
+      <button class="seg" data-n="200">200阶</button>
     </div>
     <div class="controls">
       <button class="btn ghost" id="undoBtn" disabled>退一步</button>
@@ -299,7 +300,9 @@
   }
 
   function buildCube(n) {
+    if (n >= 100) { buildHugeCube(n); return; }
     if (n >= 10) { buildBigCube(n); return; }
+    if (HUGE) killHuge();
     BIG = null;
     gen++;
     for (var i = cubeGroup.children.length - 1; i >= 0; i--) {
@@ -429,6 +432,7 @@
   var ONE3 = new THREE.Vector3(1, 1, 1);
 
   function buildBigCube(n) {
+    if (HUGE) killHuge();
     gen++;
     for (var i = cubeGroup.children.length - 1; i >= 0; i--) cubeGroup.remove(cubeGroup.children[i]);
     cubies.length = 0;
@@ -589,8 +593,216 @@
     busy = false; syncUI();
   }
 
+
+  /* ---------- 超高阶（>=100 阶）：六面 canvas 贴图 + 色块矩阵 ----------
+     每个面用一张 canvas 当纹理，色块位置只是数组下标；
+     转一层只需重画该层经过的 4 条色带（最多 4n 格），
+     渲染始终只有 6 个面（12 个三角形），比几百万个贴纸实例轻得多。 */
+  var HUGE = null;
+  var HUGE_CS = 4;                       // 每个色块在贴图里的像素边长
+  var HEXC = {};
+
+  var HUGE_DEF = [
+    { N: [1, 0, 0], Rt: [0, 0, -1], Up: [0, 1, 0] },   // 右 红
+    { N: [-1, 0, 0], Rt: [0, 0, 1], Up: [0, 1, 0] },   // 左 橙
+    { N: [0, 1, 0], Rt: [1, 0, 0], Up: [0, 0, -1] },   // 上 黄
+    { N: [0, -1, 0], Rt: [1, 0, 0], Up: [0, 0, 1] },   // 下 白
+    { N: [0, 0, 1], Rt: [1, 0, 0], Up: [0, 1, 0] },    // 前 绿
+    { N: [0, 0, -1], Rt: [-1, 0, 0], Up: [0, 1, 0] }   // 后 蓝
+  ];
+
+  function hexOf(c) {
+    var h = HEXC[c];
+    if (!h) { h = '#' + ('000000' + c.toString(16)).slice(-6); HEXC[c] = h; }
+    return h;
+  }
+
+  function killHuge() {
+    if (!HUGE) return;
+    for (var i = 0; i < HUGE.faces.length; i++) {
+      HUGE.faces[i].tex.dispose();
+      HUGE.faces[i].mat.dispose();
+    }
+    HUGE = null;
+  }
+
+  function hugeFlush() {
+    if (!HUGE) return;
+    for (var i = 0; i < HUGE.faces.length; i++) {
+      if (HUGE.dirty[i]) { HUGE.faces[i].tex.needsUpdate = true; HUGE.dirty[i] = false; }
+    }
+  }
+
+  function buildHugeCube(n) {
+    killHuge();
+    gen++;
+    for (var i = cubeGroup.children.length - 1; i >= 0; i--) cubeGroup.remove(cubeGroup.children[i]);
+    cubies.length = 0;
+    pickables.length = 0;
+    anims.length = 0;
+    history = [];
+    busy = false;
+    steps = 0;
+    order = n;
+    halfMax = (n - 1) / 2;
+    cubeGroup.scale.setScalar(3 / n);
+
+    var CS = HUGE_CS, RES = n * CS, half = halfMax;
+    var geo = new THREE.PlaneGeometry(n, n);
+    var faces = [];
+
+    for (var fi = 0; fi < 6; fi++) {
+      var D = HUGE_DEF[fi];
+      var N = new THREE.Vector3().fromArray(D.N);
+      var Rt = new THREE.Vector3().fromArray(D.Rt);
+      var Up = new THREE.Vector3().fromArray(D.Up);
+
+      var cv = document.createElement('canvas');
+      cv.width = cv.height = RES;
+      var ctx = cv.getContext('2d');
+      var tex = new THREE.CanvasTexture(cv);
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.encoding = THREE.sRGBEncoding;
+
+      // 用基本材质 + 每面预烘的明暗，省掉逐像素光照（200 阶全靠贴图，省下来的都是帧率）
+      var tl = Math.max(0, N.dot(new THREE.Vector3(6, 9, 7).normalize())) * 0.30;
+      var tl2 = Math.max(0, N.dot(new THREE.Vector3(-8, -6, -7).normalize())) * 0.13;
+      var tint = Math.min(1, 0.76 + tl + tl2);
+      var mat = new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(tint, tint, tint) });
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(Rt, Up, N));
+      mesh.position.copy(N).multiplyScalar(n / 2 + 0.004);
+      mesh.userData.huge = fi;
+      cubeGroup.add(mesh);
+      pickables.push(mesh);
+
+      var colors = new Int32Array(n * n);
+      var proto = FACES[fi].color;
+      for (var k = 0; k < colors.length; k++) colors[k] = proto;
+      ctx.fillStyle = hexOf(proto);
+      ctx.fillRect(0, 0, RES, RES);
+
+      faces.push({ N: N, Rt: Rt, Up: Up, ctx: ctx, tex: tex, mat: mat, colors: colors });
+    }
+
+    var core = new THREE.Mesh(new THREE.BoxGeometry(n - 0.06, n - 0.06, n - 0.06), bodyMat);
+    cubeGroup.add(core);
+
+    HUGE = { n: n, faces: faces, cs: CS, dirty: [false, false, false, false, false, false], batch: false };
+    syncUI();
+  }
+
+  function hugePaint(F, i, j, color, n) {
+    F.ctx.fillStyle = hexOf(color);
+    F.ctx.fillRect(i * HUGE.cs, (n - 1 - j) * HUGE.cs, HUGE.cs, HUGE.cs);
+  }
+
+  function hugeTurn(axisName, layer, dir) {
+    var H = HUGE;
+    if (!H) return Promise.resolve();
+    var n = H.n, half = (n - 1) / 2, ai = 'xyz'.indexOf(axisName);
+    var li = Math.round(layer + half);
+    if (li < 0 || li >= n) return Promise.resolve();
+    var A = AXIS[axisName];
+    var q = new THREE.Quaternion().setFromAxisAngle(A, dir * Math.PI / 2);
+
+    /* 收集这一层里的所有格子：垂直于该轴的两个面取整面，另外四个面各取一条带 */
+    var sF = [], sI = [], sJ = [];
+    for (var f = 0; f < 6; f++) {
+      var D = H.faces[f];
+      var na = D.N.getComponent(ai);
+      var i, j;
+      if (Math.abs(na) > 0.5) {
+        if ((na > 0 ? n - 1 : 0) !== li) continue;
+        for (j = 0; j < n; j++) for (i = 0; i < n; i++) { sF.push(f); sI.push(i); sJ.push(j); }
+      } else {
+        var ra = D.Rt.getComponent(ai), ua = D.Up.getComponent(ai);
+        if (Math.abs(ra) > 0.5) {
+          i = ra > 0 ? li : (n - 1 - li);
+          for (j = 0; j < n; j++) { sF.push(f); sI.push(i); sJ.push(j); }
+        } else {
+          j = ua > 0 ? li : (n - 1 - li);
+          for (i = 0; i < n; i++) { sF.push(f); sI.push(i); sJ.push(j); }
+        }
+      }
+    }
+
+    var cnt = sF.length;
+    var dF = new Int32Array(cnt), dI = new Int32Array(cnt), dJ = new Int32Array(cnt);
+    var vals = new Int32Array(cnt);
+    var tmp = new THREE.Vector3();
+
+    for (var k = 0; k < cnt; k++) {
+      var F0 = H.faces[sF[k]];
+      tmp.copy(F0.N).multiplyScalar(half)
+        .addScaledVector(F0.Rt, sI[k] - half)
+        .addScaledVector(F0.Up, sJ[k] - half);
+      tmp.applyQuaternion(q);
+      var nv = F0.N.clone().applyQuaternion(q);     // 用旋转后的法线认面，避免角块落在两个面上产生歧义
+      var best = 0, bd = -1e9;
+      for (var m = 0; m < 6; m++) {
+        var dd = nv.dot(H.faces[m].N);
+        if (dd > bd) { bd = dd; best = m; }
+      }
+      var F1 = H.faces[best];
+      dF[k] = best;
+      dI[k] = Math.round(tmp.dot(F1.Rt) + half);
+      dJ[k] = Math.round(tmp.dot(F1.Up) + half);
+      vals[k] = H.faces[sF[k]].colors[sJ[k] * n + sI[k]];
+    }
+
+    for (var k2 = 0; k2 < cnt; k2++) {
+      H.faces[dF[k2]].colors[dJ[k2] * n + dI[k2]] = vals[k2];
+    }
+    for (var k3 = 0; k3 < cnt; k3++) {
+      hugePaint(H.faces[dF[k3]], dI[k3], dJ[k3], vals[k3], n);
+      H.dirty[dF[k3]] = true;
+    }
+    if (!H.batch) hugeFlush();
+    return Promise.resolve();
+  }
+
+  function hugeSolved() {
+    var n = HUGE.n;
+    for (var f = 0; f < 6; f++) {
+      var c = HUGE.faces[f].colors, v = c[0];
+      for (var k = 1; k < c.length; k++) if (c[k] !== v) return false;
+    }
+    return true;
+  }
+
+  function hugeTryTurn(p, dx, dy) {
+    var H = HUGE;
+    if (!H || busy || p.hit.huge === undefined) return;
+    var D = H.faces[p.hit.huge];
+    var inv = cubeGroup.quaternion.clone().invert();
+    var nrm = D.N.clone().applyQuaternion(inv);
+    nrm.set(Math.round(nrm.x), Math.round(nrm.y), Math.round(nrm.z));
+
+    var camRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    var camUp = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    var world = camRight.multiplyScalar(dx).add(camUp.multiplyScalar(-dy)).applyQuaternion(inv);
+    var d = world.sub(nrm.clone().multiplyScalar(world.dot(nrm)));
+    if (d.lengthSq() < 1e-6) return;
+    d.normalize();
+
+    var av = new THREE.Vector3().crossVectors(nrm, d);
+    var ax = Math.abs(av.x), ay = Math.abs(av.y), az = Math.abs(av.z);
+    var axis, comp;
+    if (ax >= ay && ax >= az) { axis = 'x'; comp = av.x; }
+    else if (ay >= az) { axis = 'y'; comp = av.y; }
+    else { axis = 'z'; comp = av.z; }
+    if (Math.abs(comp) < 0.2) return;
+
+    var layer = p.hit.point[axis];
+    userTurn(axis, layer, comp > 0 ? 1 : -1);
+  }
+
   /* ---------- 还原判定：六面颜色各自对齐 ---------- */
   function isSolved() {
+    if (HUGE) return hugeSolved();
     if (BIG) return bigSolved();
     if (order === 1) return isDotsSolved();
     var seen = {};
@@ -623,6 +835,7 @@
 
   function rotate(axis, layer, dir, duration) {
     if (order === 1) return dotsTurn(axis, dir, duration);
+    if (HUGE) return hugeTurn(axis, layer, dir, duration);
     if (BIG) return bigTurn(axis, layer, dir, duration);
     return new Promise(function (resolve) {
       var pivot = new THREE.Object3D();
@@ -713,12 +926,19 @@
     if (busy) return;
     var g = gen;
     busy = true; syncUI();
-    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 20 ? 100 : 20)));
+    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 200 ? 200 : (order === 20 ? 100 : 20))));
     var moves = randomScramble(count);
+    if (HUGE) HUGE.batch = true;
     for (var i = 0; i < moves.length; i++) {
       await rotate(moves[i].axis, moves[i].layer, moves[i].dir, 92);
       if (g !== gen) return;
+      if (HUGE && (i & 7) === 7) {
+        hugeFlush();
+        await new Promise(function (r) { requestAnimationFrame(r); });
+        if (g !== gen) return;
+      }
     }
+    if (HUGE) { HUGE.batch = false; hugeFlush(); }
     // 极小概率转完又刚好回到还原态，补几步确保一定是打乱状态
     var guard = 0;
     while (isSolved() && guard < 30) {
@@ -738,10 +958,17 @@
     var g = gen;
     busy = true; syncUI();
     var rev = history.slice().reverse();
+    if (HUGE) HUGE.batch = true;
     for (var i = 0; i < rev.length; i++) {
       await rotate(rev[i].axis, rev[i].layer, -rev[i].dir, 62);
       if (g !== gen) return;
+      if (HUGE && (i & 7) === 7) {
+        hugeFlush();
+        await new Promise(function (r) { requestAnimationFrame(r); });
+        if (g !== gen) return;
+      }
     }
+    if (HUGE) { HUGE.batch = false; hugeFlush(); }
     history = [];
     steps = 0;
     busy = false; syncUI();
@@ -855,6 +1082,16 @@
     var hits = raycaster.intersectObjects(pickables, false);
     if (!hits.length) return null;
     var h = hits[0];
+    if (HUGE && h.object.userData.huge !== undefined) {
+      var H = HUGE, n0 = H.n, half0 = (n0 - 1) / 2;
+      var fi0 = h.object.userData.huge;
+      var D0 = H.faces[fi0];
+      var ii = Math.min(n0 - 1, Math.max(0, Math.floor(h.uv.x * n0)));
+      var jj = Math.min(n0 - 1, Math.max(0, Math.floor(h.uv.y * n0)));
+      var lp = new THREE.Vector3().copy(D0.N).multiplyScalar(half0)
+        .addScaledVector(D0.Rt, ii - half0).addScaledVector(D0.Up, jj - half0);
+      return { huge: fi0, i: ii, j: jj, point: lp };
+    }
     if (BIG) {
       var invm0 = new THREE.Matrix4().copy(cubeGroup.matrixWorld).invert();
       return { big: true, index: h.instanceId, point: h.point.clone().applyMatrix4(invm0) };
@@ -867,6 +1104,7 @@
 
   function tryTurn(p, dx, dy) {
     if (busy || !p.hit) return;
+    if (HUGE) { hugeTryTurn(p, dx, dy); return; }
     if (BIG) { bigTryTurn(p, dx, dy); return; }
     var inv = cubeGroup.quaternion.clone().invert();          // 魔方已经转过的角度要抵消掉
 
