@@ -54,6 +54,7 @@
 
   .sizes {
     display: flex;
+    flex-wrap: nowrap;
     box-sizing: border-box;
     width: 100%;
     max-width: 320px;
@@ -69,7 +70,7 @@
     border: none; background: transparent;
     color: rgba(206,215,232,.72);
     font-family: inherit;
-    font-size: 13px; font-weight: 600; letter-spacing: .04em;
+    font-size: 12px; font-weight: 600; letter-spacing: .02em;
     flex: 1 1 0;
     min-width: 0;
     text-align: center;
@@ -155,7 +156,7 @@
   <div class="hud">
     <div class="status" id="status">已还原</div>
     <div class="hint">滑动魔方转动 · 长按拖动屏幕转视角</div>
-    <div class="ver" id="ver">v1.7 · 一至五阶</div>
+    <div class="ver" id="ver">v1.8 · 最高 20 阶</div>
   </div>
 
   <div class="dock">
@@ -165,6 +166,7 @@
       <button class="seg active" data-n="3">三阶</button>
       <button class="seg" data-n="4">四阶</button>
       <button class="seg" data-n="5">五阶</button>
+      <button class="seg" data-n="20">20阶</button>
     </div>
     <div class="controls">
       <button class="btn ghost" id="undoBtn" disabled>退一步</button>
@@ -265,15 +267,17 @@
   }
 
   /* ---------- 构建 ---------- */
-  function makeCubie(x, y, z) {
+  function makeCubie(x, y, z, slim) {
     var g = new THREE.Group();
     g.position.set(x, y, z);
     g.userData.pos = new THREE.Vector3(x, y, z);
 
-    var body = new THREE.Mesh(bodyGeo, bodyMat);
-    body.userData.cubie = g;
-    g.add(body);
-    pickables.push(body);
+    if (!slim) {                       // 高阶只留贴纸，省掉成百上千个实体块
+      var body = new THREE.Mesh(bodyGeo, bodyMat);
+      body.userData.cubie = g;
+      g.add(body);
+      pickables.push(body);
+    }
 
     for (var i = 0; i < FACES.length; i++) {
       var f = FACES[i];
@@ -285,7 +289,9 @@
       st.scale.setScalar(order === 2 ? 1.07 : 1);
       st.userData.face = f.n.clone();
       st.userData.color = f.color;
+      st.userData.cubie = g;
       g.add(st);
+      if (slim) pickables.push(st);
     }
 
     cubeGroup.add(g);
@@ -293,6 +299,8 @@
   }
 
   function buildCube(n) {
+    if (n >= 10) { buildBigCube(n); return; }
+    BIG = null;
     gen++;
     for (var i = cubeGroup.children.length - 1; i >= 0; i--) {
       cubeGroup.remove(cubeGroup.children[i]);
@@ -311,13 +319,20 @@
     var coords = [];
     for (var k = 0; k < n; k++) coords.push(k - halfMax);
 
+    var slim = n >= 10;   // 高阶：不画内部块，改用一整块深色芯
+    if (slim) {
+      var core = new THREE.Mesh(new THREE.BoxGeometry(n - 0.06, n - 0.06, n - 0.06), bodyMat);
+      cubeGroup.add(core);
+    }
+
     DOTS = [];
     for (var a = 0; a < n; a++) {
       for (var b = 0; b < n; b++) {
         for (var c = 0; c < n; c++) {
           var x = coords[a], y = coords[b], z = coords[c];
           if (n > 1 && x === 0 && y === 0 && z === 0) continue;   // 正中不可见的芯块（一阶只有一块）
-          makeCubie(x, y, z);
+          if (slim && Math.abs(x) < halfMax && Math.abs(y) < halfMax && Math.abs(z) < halfMax) continue; // 内部块看不见
+          makeCubie(x, y, z, slim);
         }
       }
     }
@@ -408,8 +423,175 @@
     });
   }
 
+
+  /* ---------- 高阶（>=10 阶）：实例化贴纸渲染 ---------- */
+  var BIG = null;
+  var ONE3 = new THREE.Vector3(1, 1, 1);
+
+  function buildBigCube(n) {
+    gen++;
+    for (var i = cubeGroup.children.length - 1; i >= 0; i--) cubeGroup.remove(cubeGroup.children[i]);
+    cubies.length = 0;
+    pickables.length = 0;
+    anims.length = 0;
+    history = [];
+    busy = false;
+    steps = 0;
+    order = n;
+    halfMax = (n - 1) / 2;
+    cubeGroup.scale.setScalar(3 / n);
+
+    var st = [];
+    var zAxis = new THREE.Vector3(0, 0, 1);
+    var off = halfMax + 0.5 + 0.006;
+
+    for (var fi = 0; fi < FACES.length; fi++) {
+      var f = FACES[fi];
+      var u = new THREE.Vector3(1, 0, 0), v = new THREE.Vector3(0, 1, 0);
+      if (Math.abs(f.n.x) > 0.5) { u.set(0, 1, 0); v.set(0, 0, 1); }
+      else if (Math.abs(f.n.y) > 0.5) { u.set(1, 0, 0); v.set(0, 0, 1); }
+      var qn = new THREE.Quaternion().setFromUnitVectors(zAxis, f.n);
+      for (var a = 0; a < n; a++) {
+        for (var b = 0; b < n; b++) {
+          var pos = new THREE.Vector3().copy(f.n).multiplyScalar(off)
+            .addScaledVector(u, a - halfMax).addScaledVector(v, b - halfMax);
+          st.push({ p: pos, q: qn.clone(), c: f.color });
+        }
+      }
+    }
+
+    var geo = new THREE.PlaneGeometry(0.86, 0.86);
+    var mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.46, metalness: 0.02 });
+    var mesh = new THREE.InstancedMesh(geo, mat, st.length);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+
+    var m = new THREE.Matrix4(), col = new THREE.Color();
+    for (var k = 0; k < st.length; k++) {
+      m.compose(st[k].p, st[k].q, ONE3);
+      mesh.setMatrixAt(k, m);
+      col.setHex(st[k].c).convertSRGBToLinear();
+      mesh.setColorAt(k, col);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    cubeGroup.add(mesh);
+
+    var core = new THREE.Mesh(new THREE.BoxGeometry(n - 0.04, n - 0.04, n - 0.04), bodyMat);
+    cubeGroup.add(core);
+
+    pickables.push(mesh);
+    BIG = { n: n, st: st, mesh: mesh };
+    syncUI();
+  }
+
+  function bigNormalOf(s) {
+    return new THREE.Vector3(0, 0, 1).applyQuaternion(s.q);
+  }
+
+  function bigSolved() {
+    var seen = {};
+    for (var i = 0; i < BIG.st.length; i++) {
+      var nv = bigNormalOf(BIG.st[i]);
+      var fi = 0, bd = -2;
+      for (var k = 0; k < FACES.length; k++) {
+        var d = nv.dot(FACES[k].n);
+        if (d > bd) { bd = d; fi = k; }
+      }
+      if (seen[fi] === undefined) seen[fi] = BIG.st[i].c;
+      else if (seen[fi] !== BIG.st[i].c) return false;
+    }
+    return Object.keys(seen).length === 6;
+  }
+
+  function bigTurn(axisName, layer, dir, duration) {
+    return new Promise(function (resolve) {
+      var A = AXIS[axisName];
+      var idx = [];
+      for (var i = 0; i < BIG.st.length; i++) {
+        if (Math.abs(BIG.st[i].p[axisName] - layer) < 1e-6) idx.push(i);
+      }
+      var qFull = new THREE.Quaternion().setFromAxisAngle(A, dir * Math.PI / 2);
+      var t0 = performance.now();
+      var dur = Math.max(duration, 16);
+      var m = new THREE.Matrix4(), qc = new THREE.Quaternion(), qq = new THREE.Quaternion();
+      var pos = new THREE.Vector3();
+
+      anims.push({
+        step: function (now) {
+          var p = Math.min(1, (now - t0) / dur);
+          qc.setFromAxisAngle(A, dir * Math.PI / 2 * easeInOut(p));
+          for (var k = 0; k < idx.length; k++) {
+            var s = BIG.st[idx[k]];
+            pos.copy(s.p).applyQuaternion(qc);
+            qq.copy(s.q).premultiply(qc);
+            m.compose(pos, qq, ONE3);
+            BIG.mesh.setMatrixAt(idx[k], m);
+          }
+          BIG.mesh.instanceMatrix.needsUpdate = true;
+          if (p < 1) return false;
+
+          for (var k2 = 0; k2 < idx.length; k2++) {
+            var s2 = BIG.st[idx[k2]];
+            s2.p.applyQuaternion(qFull);
+            s2.p.set(
+              Math.round(s2.p.x * 2) / 2,
+              Math.round(s2.p.y * 2) / 2,
+              Math.round(s2.p.z * 2) / 2
+            );
+            s2.q.premultiply(qFull).normalize();
+            m.compose(s2.p, s2.q, ONE3);
+            BIG.mesh.setMatrixAt(idx[k2], m);
+          }
+          BIG.mesh.instanceMatrix.needsUpdate = true;
+          resolve();
+          return true;
+        }
+      });
+    });
+  }
+
+  function bigTryTurn(p, dx, dy) {
+    var hit = p.hit;
+    if (busy || !hit || !hit.big) return;
+    var s = BIG.st[hit.index];
+    var inv = cubeGroup.quaternion.clone().invert();
+    var camRight = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+    var camUp = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    var world = camRight.multiplyScalar(dx).add(camUp.multiplyScalar(-dy)).applyQuaternion(inv);
+
+    var n = bigNormalOf(s);
+    n.set(Math.round(n.x), Math.round(n.y), Math.round(n.z));
+    var d = world.sub(n.clone().multiplyScalar(world.dot(n)));
+    if (d.lengthSq() < 1e-6) return;
+    d.normalize();
+
+    var axisVec = new THREE.Vector3().crossVectors(n, d);
+    var ax = Math.abs(axisVec.x), ay = Math.abs(axisVec.y), az = Math.abs(axisVec.z);
+    var axis, comp;
+    if (ax >= ay && ax >= az) { axis = 'x'; comp = axisVec.x; }
+    else if (ay >= az) { axis = 'y'; comp = axisVec.y; }
+    else { axis = 'z'; comp = axisVec.z; }
+    if (Math.abs(comp) < 0.2) return;
+
+    var layer = Math.round(s.p[axis] * 2) / 2;
+    bigUserTurn(axis, layer, comp > 0 ? 1 : -1);
+  }
+
+  async function bigUserTurn(axis, layer, dir) {
+    if (busy) return;
+    var g = gen;
+    busy = true; syncUI();
+    await bigTurn(axis, layer, dir, 118);
+    if (g !== gen) return;
+    history.push({ axis: axis, layer: layer, dir: dir });
+    steps++;
+    busy = false; syncUI();
+  }
+
   /* ---------- 还原判定：六面颜色各自对齐 ---------- */
   function isSolved() {
+    if (BIG) return bigSolved();
     if (order === 1) return isDotsSolved();
     var seen = {};
     var faces = 0;
@@ -441,6 +623,7 @@
 
   function rotate(axis, layer, dir, duration) {
     if (order === 1) return dotsTurn(axis, dir, duration);
+    if (BIG) return bigTurn(axis, layer, dir, duration);
     return new Promise(function (resolve) {
       var pivot = new THREE.Object3D();
       cubeGroup.add(pivot);
@@ -530,7 +713,7 @@
     if (busy) return;
     var g = gen;
     busy = true; syncUI();
-    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : 20));
+    var count = order === 1 ? 5 : (order === 2 ? 15 : (order === 5 ? 30 : (order === 20 ? 50 : 20)));
     var moves = randomScramble(count);
     for (var i = 0; i < moves.length; i++) {
       await rotate(moves[i].axis, moves[i].layer, moves[i].dir, 92);
@@ -672,6 +855,10 @@
     var hits = raycaster.intersectObjects(pickables, false);
     if (!hits.length) return null;
     var h = hits[0];
+    if (BIG) {
+      var invm0 = new THREE.Matrix4().copy(cubeGroup.matrixWorld).invert();
+      return { big: true, index: h.instanceId, point: h.point.clone().applyMatrix4(invm0) };
+    }
     var nm = new THREE.Matrix3().getNormalMatrix(h.object.matrixWorld);
     var nrm = h.face.normal.clone().applyMatrix3(nm).normalize();
     nrm.set(Math.round(nrm.x), Math.round(nrm.y), Math.round(nrm.z));
@@ -680,6 +867,7 @@
 
   function tryTurn(p, dx, dy) {
     if (busy || !p.hit) return;
+    if (BIG) { bigTryTurn(p, dx, dy); return; }
     var inv = cubeGroup.quaternion.clone().invert();          // 魔方已经转过的角度要抵消掉
 
     var n = p.hit.normal.clone().applyQuaternion(inv);
